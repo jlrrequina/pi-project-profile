@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `/profile notes rm <id>` and the `forget_note` tool find a note whose id is all digits. A note id is 6 hex characters, so about 6 in 100 ids have digits only, such as `060599`. Both read such an id as a position in the list and reported that the note did not exist. An id now matches first, and a number that is no note's id is still a position.
+- Tested with π 1.7.0. The tests now run on `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui` 1.7.0 (1.6.0 was tested on 1.5.2) and pass. The supported π versions do not change.
 
 ## 1.6.0 — 2026-11-27
 
