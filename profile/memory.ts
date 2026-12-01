@@ -62,11 +62,10 @@ export function makeNote(existing: Note[], by: Note["by"], text: string, evidenc
   return note;
 }
 
-/** A note by 1-based position or id. */
+/** A note by id or 1-based position. An id is 6 hex characters and can be all digits, so an id match comes first. */
 export function findNote(notes: Note[], ref: string): Note | undefined {
   const r = ref.trim();
-  if (/^\d+$/.test(r)) return notes[Number(r) - 1];
-  return notes.find((n) => n.id === r);
+  return notes.find((n) => n.id === r) ?? (/^\d+$/.test(r) ? notes[Number(r) - 1] : undefined);
 }
 
 /** The same note already exists (same text, whitespace- and case-insensitive). */

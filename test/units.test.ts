@@ -539,6 +539,13 @@ test("notes: legacy strings migrate to user notes with stable ids; new notes car
   assert.equal(findNote([a, b], "2"), b);
   assert.equal(findNote([a, b], a.id), a);
   assert.equal(findNote([a, b], "9"), undefined);
+  // an id is 6 hex characters, so it can be all digits: an id wins over a position
+  const gone = makeNote([a, b], "user", "See `src/gone.ts`", undefined, "2026-11-30");
+  assert.match(gone.id, /^\d+$/, "this note's id is all digits");
+  assert.equal(findNote([a, b, gone], gone.id), gone);
+  const digits = { ...a, id: "000002" };
+  assert.equal(findNote([digits, b], "000002"), digits, "an all-digit id is not read as position 2");
+  assert.equal(findNote([digits, b], "2"), b, "a position still works");
   assert.equal(duplicateOf([a], "Tests need `DATABASE_URL` set"), a);
   assert.equal(duplicateOf([a], "something else"), undefined);
   const listed = listNotes([a], new Map([[a.id, "`x/y` does not exist"]])).join("\n");

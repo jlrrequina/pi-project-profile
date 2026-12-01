@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `/profile notes rm <id>` and the `forget_note` tool find a note whose id is all digits. A note id is 6 hex characters, so about 6 in 100 ids have digits only, such as `060599`. Both read such an id as a position in the list and reported that the note did not exist. An id now matches first, and a number that is no note's id is still a position.
+
 ## 1.6.0 — 2026-11-27
 
 - **The automatic dream: memory consolidates itself.** After a run settles in an interactive session, the session's model checks the agent's notes against the repository in the background. It starts when the notes have changed since the last dream (or the sleep pass flagged an agent note), and 24 hours and 3 sessions have passed since that dream; from 20 agent notes on, it does not wait. Its tools only read: files inside the repository, never `.env` files, keys or credential files, and credentials in known formats are masked. It ends with one set of changes, and the extension checks each change before it applies it: wrong or duplicated agent notes go, overlapping ones are merged, evidence is added. A user note it can only propose for removal, with the `/profile notes rm` command. At most 12 model calls, once per session, and one π process per repository at a time (a lock file); when the session ends first, nothing applies and a later session tries again. One notification says what changed and what it cost. Print, JSON and RPC sessions never start it; `profile.autoDream: false` turns it off. Before, the notes were consolidated only when the user typed `/profile dream`. This is the only model call that the extension starts by itself.
