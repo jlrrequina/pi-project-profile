@@ -33,6 +33,7 @@ import { discoverRules, generatedPatterns, generatedReason, globToRegExp, matchi
 import { defaultConcurrency, runCheck, runGate, runPool } from "../verify/gate.ts";
 import { analyzeDiagnostics, normalizeDiag, splitByBaseline } from "../verify/baseline.ts";
 import { looksLikeDirective } from "../detect/repo.ts";
+import { checkToolsOf, commandHead, errorLine, findingFiles, percentile, renderMetrics, repoMetrics, rootOf, scanSession, type LogEntry } from "../scripts/metrics.ts";
 import { NODE_BIN_PREFIX, PY_PREFIX } from "../types.ts";
 
 const { config } = loadConfig("/nonexistent-dir-for-defaults");
@@ -1873,4 +1874,80 @@ test("unscoped plans substitute unscopedArgs for per-file checks and skip the re
   // per-file syntax checks without an unscoped form are dropped
   assert.ok(!plan.byTier.get("syntax")!.some((p) => p.check.id === "py:syntax"));
   rmSync(root, { recursive: true, force: true });
+});
+
+test("metrics: a session scan counts verification messages, gate runs right after a green run_checks, findings acted on, tool errors and recurring shell errors; the report holds no message text", () => {
+  const t = (s: number) => new Date(Date.UTC(2026, 10, 20, 12, 0, s)).toISOString();
+  const user = (id: string, s: number, text: string): LogEntry => ({ type: "message", id, timestamp: t(s), message: { role: "user", content: [{ type: "text", text }] } });
+  const calls = (id: string, s: number, list: Array<[string, string, Record<string, unknown>]>): LogEntry => ({ type: "message", id, timestamp: t(s), message: { role: "assistant", content: list.map(([cid, name, args]) => ({ type: "toolCall", id: cid, name, arguments: args })) } });
+  const result = (id: string, s: number, cid: string, name: string, text: string, isError = false): LogEntry => ({ type: "message", id, timestamp: t(s), message: { role: "toolResult", toolCallId: cid, toolName: name, isError, content: [{ type: "text", text }] } });
+  const say = (id: string, s: number, text: string): LogEntry => ({ type: "message", id, timestamp: t(s), message: { role: "assistant", content: [{ type: "text", text }] } });
+  const verify = (id: string, s: number, kind: string, headline: string, content = ""): LogEntry => ({ type: "custom_message", id, timestamp: t(s), customType: "project-profile/verify", content, details: { kind, headline } });
+  const codegenFails = (cid: string, s: number): LogEntry[] => [calls(`a${cid}`, s, [[cid, "bash", { command: "cd web && pnpm codegen --run" }]]), result(`r${cid}`, s + 1, cid, "bash", "Error: Cannot find module '/repo/gen/x.js'\nCommand exited with code 1", true)];
+  const a: LogEntry[] = [
+    { type: "session", id: "s1", timestamp: t(0), cwd: "/repo" },
+    user("u1", 1, "fix it"),
+    calls("a1", 2, [["c1", "edit", { path: "/repo/src/a.ts" }]]),
+    result("r1", 3, "c1", "edit", "ok"),
+    calls("a2", 4, [["c2", "run_checks", {}]]),
+    result("r2", 14, "c2", "run_checks", "verification: green (10.0s)"),
+    say("a3", 15, "done SECRET-TEXT-123"),
+    verify("v1", 40, "finding", "review: a check suppression", "[verification] review of this task's changes:\n- a check suppression: src/a.ts:3 — `// @ts-ignore`"),
+    calls("a4", 41, [["c3", "edit", { path: "src/a.ts" }], ["c4", "bash", { command: "npx vitest run src/a.test.ts | tail -5" }], ["c5", "remember", { text: "x" }]]),
+    result("r3", 42, "c3", "edit", "ok"),
+    result("r4", 43, "c4", "bash", "ok"),
+    result("r5", 44, "c5", "remember", "limit reached: 25 agent notes exist for this project.", true),
+    ...codegenFails("c6", 45),
+    say("a5", 47, "ok"),
+    user("u2", 50, "next"),
+    verify("v2", 51, "giveup", "no changes since last failure — stopped"),
+  ];
+  const scanA = scanSession("a.jsonl", a)!;
+  assert.deepEqual(scanA.verify, [{ kind: "finding", noChange: false }, { kind: "giveup", noChange: true }]);
+  assert.deepEqual(scanA.checkedBeforeSettle, [{ settledAt: Date.parse(t(15)), checksMs: 10_000, id: "a.jsonl#r2" }]);
+  assert.deepEqual(scanA.findings, [{ id: "a.jsonl#v1", acted: true }]);
+  assert.deepEqual(scanA.tools.remember, { calls: 1, errors: { "limit reached: # agent notes exist for this project.": 1 } });
+  assert.deepEqual(scanA.tools.run_checks, { calls: 1, errors: {} });
+  assert.deepEqual(scanA.checkTools, ["vitest"]);
+  assert.deepEqual(scanA.bashErrors.map((b) => b.sig), ["pnpm codegen --run → Error: Cannot find module <path>"]);
+  // An edit after the green run_checks means the gate checked something new: no repeat.
+  const edited = scanSession("e.jsonl", [...a.slice(0, 6), calls("x1", 14.5, [["x2", "edit", { path: "src/b.ts" }]]), result("x3", 14.6, "x2", "edit", "ok"), say("x4", 15, "done")])!;
+  assert.deepEqual(edited.checkedBeforeSettle, []);
+  // The codegen error recurs in a second session; the ls error happens once and is no re-learning.
+  const scanB = scanSession("b.jsonl", [{ type: "session", timestamp: t(0), cwd: "/repo/web" }, user("u1", 1, "again"), ...codegenFails("d1", 2), calls("d3", 4, [["d4", "bash", { command: "ls nothing" }]]), result("d5", 5, "d4", "bash", "ls: nothing: No such file or directory", true), say("d2", 6, "ok")])!;
+  assert.equal(scanSession("x.jsonl", [user("u", 1, "no header")]), undefined);
+  assert.equal(rootOf("/repo/web", ["/repo", "/repo/web", "/other"]), "/repo/web");
+  assert.equal(rootOf("/repository", ["/repo"]), undefined);
+
+  const at = (s: number) => t(s);
+  const ev = (e: Record<string, unknown>) => e as unknown as HistoryEvent;
+  const events = [
+    ev({ t: at(23), s: "x", kind: "verdict", seq: 1, status: "green", round: 0, failed: [], known: 0, ms: 8000 }), // started at 15 s: right after the green run_checks
+    ev({ t: at(100), s: "x", kind: "verdict", seq: 2, status: "red", round: 0, failed: ["lint"], known: 0, ms: 1000 }),
+    ev({ t: at(110), s: "x", kind: "verdict", seq: 2, status: "green", round: 1, failed: [], known: 0, ms: 1000 }),
+    ev({ t: at(120), s: "x", kind: "verdict", seq: 3, status: "red", round: 0, failed: ["test"], known: 0, ms: 2000 }),
+    ev({ t: at(121), s: "x", kind: "giveup", seq: 3, reason: "3 repair rounds exhausted", failed: ["test"] }),
+    ev({ t: at(130), s: "x", kind: "note", action: "add", by: "agent", id: "abc123", text: "n" }),
+    ev({ t: at(131), s: "x", kind: "note", action: "remove", by: "agent", id: "abc123", text: "n", dream: true }),
+    ev({ t: at(132), s: "x", kind: "dream", auto: true }),
+  ];
+  const profile = { root: "/repo", notes: [makeNote([], "agent", "Run `pnpm codegen` first", "tsc failed")], overrides: 0, commands: ["pnpm run typecheck"] };
+  const m = repoMetrics(profile, [scanA, scanB], events);
+  assert.deepEqual([m.sessions, m.tasks, m.greenFirst, m.repaired, m.stopped, m.noChangeStops], [2, 3, 1, 1, 1, 1]);
+  assert.deepEqual(m.repeated, [{ id: "a.jsonl#r2", ms: 8000 }]);
+  assert.deepEqual(m.uncovered, { vitest: 1 });
+  assert.deepEqual([m.noteChanges, m.dreams], [{ added: 1, removed: 1, byDream: 1 }, { auto: 1, manual: 0 }]);
+  assert.deepEqual(m.relearn.map((r) => [r.sessions, r.errors]), [[2, 2]]);
+  assert.equal(percentile([5, 1, 3, 2, 4], 0.5), 3);
+
+  const head = { window: "2026-11-20 … 2026-11-20", sessions: 2, outside: 0 };
+  const plain = renderMetrics([m], head);
+  assert.ok(plain.includes("| **all** | 2 | 3 | 1 (33%) | 1 | 1 | 0 | 1 |"), plain);
+  assert.ok(!plain.includes("SECRET-TEXT-123") && !plain.includes("Cannot find module") && !plain.includes("codegen"), "no message text without --detail");
+  assert.ok(renderMetrics([m], head, true).includes("Cannot find module <path>"));
+
+  assert.equal(commandHead("FOO=1 cd x && BAR=2 pnpm exec tsc --noEmit -p 12 | tail"), "pnpm exec tsc");
+  assert.equal(errorLine("\nCommand exited with code 2"), undefined);
+  assert.deepEqual(checkToolsOf("cd apps/web && npx jest --findRelatedTests a.ts; pnpm exec tsc --noEmit && cargo test -p x | tee log"), ["jest", "tsc", "cargo test"]);
+  assert.deepEqual(findingFiles("[verification] review:\n- a focused test (.only) ×2: src/a.test.ts:3,9 — `it.only(`\n- possible AWS key in .env.local:2 (AKIA…); the value is not repeated here\n- a stale lockfile: package.json — fix: `npm install`"), ["src/a.test.ts", ".env.local", "package.json"]);
 });

@@ -24,7 +24,7 @@ import { exists, ext, readText, realpath, tildify, tryLock, uniq } from "./fs-ut
 import { availability, effectiveChecks, effectiveCommands, renderPromptSection, renderReport, tierAllowed } from "./profile/render.ts";
 import { dreamLockPath, loadOrDetect, profilePath, updateUser } from "./profile/store.ts";
 import { forgetRepo, pruneStorage, renderStorage, storageReport } from "./profile/storage.ts";
-import { checkKey, type Check, type GateVerdict, type ProfileConfig, type StoredProfile, type Tier } from "./types.ts";
+import { checkKey, VERIFY_MSG, type Check, type GateVerdict, type ProfileConfig, type StoredProfile, type Tier } from "./types.ts";
 import { collectChanges, displayPath, newTracker, peekChanges, snapshotStart, toolPath, type ChangeTracker } from "./verify/changes.ts";
 import { describeRuns, runGate, type GateHooks } from "./verify/gate.ts";
 import { buildPlan, isIgnoredPath, TIER_ORDER, type PlannedCheck } from "./verify/plan.ts";
@@ -46,7 +46,6 @@ import { spawnSync } from "node:child_process";
 /** The request type of an extension model call (π's Context), without a dependency on pi-ai. */
 type ModelContext = Parameters<ExtensionContext["modelRegistry"]["streamSimple"]>[1];
 
-const VERIFY_MSG = "project-profile/verify";
 /** The custom message that starts a `/profile dream` run (see SessionState.dreaming). */
 const DREAM_MSG = "project-profile/dream";
 const DEBUG = !!process.env.PI_PROJECT_PROFILE_DEBUG;

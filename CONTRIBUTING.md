@@ -10,6 +10,7 @@ Issues and pull requests are welcome.
 - Workflows pin every action to a commit SHA with the version in a comment (Dependabot keeps them current). CI lints them with actionlint and zizmor.
 - CI squash-merges Dependabot's npm updates when all its jobs pass. GitHub Actions updates need a manual merge, because the workflow token cannot merge changes to workflow files. Neither starts a release.
 - For a wrong detection, the scan output of the repository is the most useful thing to include.
+- `node scripts/metrics.ts [--since YYYY-MM-DD]` measures what the extension did in your own π sessions, per area (gate, wait, review, detection, memory, prompt), from the session logs and the extension's state. It changes nothing and prints counts and entry ids, never message text. Run it before and after a change that claims to improve one of those numbers.
 
 ## Releasing
 

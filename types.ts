@@ -10,6 +10,8 @@
 export const NODE_BIN_PREFIX = "node_modules/.bin:";
 /** argv[0] prefix "python:<manager>:<tool>" resolved at run time (runner → venv → PATH). */
 export const PY_PREFIX = "python:";
+/** customType of the verification messages in π's session log (`details.kind`: failure, giveup, pass, info, finding, env, perturn). scripts/metrics.ts reads them back. */
+export const VERIFY_MSG = "project-profile/verify";
 
 /** Check tiers, in execution order. */
 export type Tier = "syntax" | "fast" | "lint" | "test" | "build";
