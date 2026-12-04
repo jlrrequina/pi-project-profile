@@ -88,7 +88,7 @@ The model cannot invoke slash commands. When configuration must change, give the
 | `/profile note <text>` · `/profile notes` · `/profile notes rm <id\|n>` · `/profile notes clear` | Persist a per-repo note that appears under `Notes:` in the profile; list the notes with ids, dates and stale flags; remove one; drop them all. |
 | `/profile tests allow\|deny\|ask` · `/profile build allow\|deny\|ask` | Permission for the test and build tiers in this repo. |
 | `/profile verify on\|off\|default` | Per-repo switch for the gate (`default` follows the global config). |
-| `/profile history` | The gate's history for this repo: tasks, first-attempt failures per check with the auto-fix offered, environment failures by session, review findings, pre-existing failures, patterns. |
+| `/profile history` | The gate's history for this repo: tasks, first-attempt failures per check with the auto-fix offered, environment failures by session, review findings, pre-existing failures, note changes and what the automatic dreams cost, patterns. |
 | `/profile dream` | Start a dream run now (see Memory); unlike the automatic dream, it may remove user notes. Needs `profile.agentNotes`. |
 | `/profile storage [prune]` | Sizes of profiles, history, baselines and logs; `prune` removes what nothing can use (orphans, expired baselines, torn writes). |
 | `/profile forget` | Drop this repo's profile, notes, history and baseline, then re-detect. |

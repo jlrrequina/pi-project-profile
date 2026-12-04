@@ -8,6 +8,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha1, tildify } from "../fs-utils.ts";
+import { formatUsage } from "./dream.ts";
 
 export type HistoryEvent = { t: string; s: string } & (
   | { kind: "verdict"; seq: number; status: "green" | "red" | "env" | "skipped"; round: number; failed: string[]; known: number; ms: number; hints?: string[] }
@@ -17,8 +18,8 @@ export type HistoryEvent = { t: string; s: string } & (
   | { kind: "baseline"; dir: string; failed: Array<{ label: string; count: number }> }
   // `dream`: the change was made by a dream (no new material for the next one)
   | { kind: "note"; action: "add" | "remove"; by: "user" | "agent"; id: string; text: string; dream?: true }
-  // `/profile dream` records its start; the automatic dream (`auto`) records its end, after its note changes
-  | { kind: "dream"; auto?: true }
+  // `/profile dream` records its start; the automatic dream (`auto`) records its end, after its note changes, with what it cost as far as the provider reports it
+  | { kind: "dream"; auto?: true; tokens?: number; cost?: number }
 );
 export type HistoryInput = HistoryEvent extends infer E ? (E extends { t: string; s: string } ? Omit<E, "t" | "s"> : never) : never;
 
@@ -104,6 +105,8 @@ export interface HistorySummary {
   baseline: Map<string, { count: number; date: string }>;
   notes: { added: number; addedByAgent: number; removed: number };
   dreams: number;
+  /** What the automatic dreams cost, as far as the provider reported it. */
+  dreamUsage: { tokens: number; cost: number };
   patterns: string[];
 }
 
@@ -120,6 +123,7 @@ export function summarizeHistory(events: HistoryEvent[], opts: { days?: number; 
   const baseline = new Map<string, { count: number; date: string }>();
   const notes = { added: 0, addedByAgent: 0, removed: 0 };
   let dreams = 0;
+  const dreamUsage = { tokens: 0, cost: 0 };
   const task = (e: HistoryEvent & { seq: number }) => {
     const key = `${e.s}:${e.seq}`;
     let t = tasks.get(key);
@@ -172,6 +176,8 @@ export function summarizeHistory(events: HistoryEvent[], opts: { days?: number; 
         break;
       case "dream":
         dreams++;
+        dreamUsage.tokens += e.tokens ?? 0;
+        dreamUsage.cost += e.cost ?? 0;
         break;
     }
   }
@@ -186,7 +192,7 @@ export function summarizeHistory(events: HistoryEvent[], opts: { days?: number; 
   for (const [reason, sessions] of env) if (sessions.size >= 2) patterns.push(`"${reason}" disabled checks in ${sessions.size} sessions — \`/profile doctor\` names the fix; until then nothing verifies those checks`);
   const gaveUp = list.filter((t) => t.gaveUp).length;
   if (gaveUp >= 2) patterns.push(`automatic repair stopped unresolved in ${gaveUp} tasks — read those failures: a pre-existing problem the baseline missed, or a check the agent cannot satisfy`);
-  return { days, events: recent.length, tasks: list, firstFailures, hintsByLabel, env, findings, baseline, notes, dreams, patterns };
+  return { days, events: recent.length, tasks: list, firstFailures, hintsByLabel, env, findings, baseline, notes, dreams, dreamUsage, patterns };
 }
 
 const FINDING_NAMES: Record<string, string> = { secret: "possible secret", "env-file": "unignored .env", lockfile: "stale lockfile", focus: "focused test", suppression: "check suppression", skip: "skipped test", stub: "stub", loosen: "loosened check config", "deleted-test": "deleted test file", "removed-tests": "removed test cases" };
@@ -214,7 +220,10 @@ export function renderHistory(name: string, sum: HistorySummary, file: { path: s
     if (sum.env.size) out.push(`- Environment: ${Array.from(sum.env.entries()).map(([r, s]) => `${r} (${s.size} session${s.size === 1 ? "" : "s"})`).join(" · ")}`);
     if (sum.findings.size) out.push(`- Review findings: ${Array.from(sum.findings.entries()).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${FINDING_NAMES[k] ?? k} ${n}`).join(" · ")}`);
     if (sum.baseline.size) out.push(`- Pre-existing on the untouched tree: ${Array.from(sum.baseline.entries()).map(([l, b]) => `${l} ${b.count} diagnostic${b.count === 1 ? "" : "s"} (last seen ${b.date})`).join(" · ")}`);
-    if (sum.notes.added || sum.notes.removed) out.push(`- Notes: ${sum.notes.added} added (${sum.notes.addedByAgent} by the agent) · ${sum.notes.removed} removed${sum.dreams ? ` · ${sum.dreams} dream${sum.dreams === 1 ? "" : "s"}` : ""}`);
+    if (sum.notes.added || sum.notes.removed) {
+      const usage = formatUsage(sum.dreamUsage.tokens, sum.dreamUsage.cost);
+      out.push(`- Notes: ${sum.notes.added} added (${sum.notes.addedByAgent} by the agent) · ${sum.notes.removed} removed${sum.dreams ? ` · ${sum.dreams} dream${sum.dreams === 1 ? "" : "s"}${usage ? ` (${usage})` : ""}` : ""}`);
+    }
     if (sum.patterns.length) {
       out.push("");
       out.push("## Patterns");

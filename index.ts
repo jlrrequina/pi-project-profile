@@ -1326,7 +1326,7 @@ export default function projectProfile(pi: ExtensionAPI) {
       for (const n of a.replaced) record({ kind: "note", action: "remove", by: "agent", id: n.id, text: n.text.slice(0, 80), dream: true });
       record({ kind: "note", action: "add", by: "agent", id: a.note.id, text: a.note.text.slice(0, 80), dream: true });
     }
-    record({ kind: "dream", auto: true });
+    record({ kind: "dream", auto: true, ...(run.tokens > 0 ? { tokens: run.tokens } : {}), ...(run.cost > 0 ? { cost: run.cost } : {}) });
     if (touchesNotes) sleepPass(ctx, st.stored, false);
     for (const line of describeDream(outcome, usage)) notify(ctx, `project-profile: ${line}`, "info");
   }

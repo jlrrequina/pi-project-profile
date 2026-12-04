@@ -740,6 +740,10 @@ test("automatic dream: after a run settles in an interactive session, in the bac
   const history = readFileSync(historyPath(x.agent, real), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const tail = history.slice(-5).map((e) => [e.kind, e.action, e.id, e.dream, e.auto]);
   assert.deepEqual(tail, [["note", "remove", a3, true, undefined], ["note", "remove", a1, true, undefined], ["note", "remove", a2, true, undefined], ["note", "add", merged, true, undefined], ["dream", undefined, undefined, undefined, true]]);
+  // what it cost stays in the history: whether a dream earns its cost is measurable later
+  assert.deepEqual([history.at(-1).tokens, history.at(-1).cost], [1500, 0.012]);
+  await x.command("/profile history", ctx);
+  assert.ok(x.reports.at(-1)!.includes("1 dream (1.5k tokens, $0.01)"), x.reports.at(-1));
   assert.ok(!existsSync(join(x.agent, "project-profile", "profiles", `${profilePath(x.agent, real).split(/[\\/]/).pop()!.replace(".json", "")}.dream.lock`)), "the dream lock is released");
   // the next prompt shows the new notes
   const p = prompt();

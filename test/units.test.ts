@@ -1929,14 +1929,14 @@ test("metrics: a session scan counts verification messages, gate runs right afte
     ev({ t: at(121), s: "x", kind: "giveup", seq: 3, reason: "3 repair rounds exhausted", failed: ["test"] }),
     ev({ t: at(130), s: "x", kind: "note", action: "add", by: "agent", id: "abc123", text: "n" }),
     ev({ t: at(131), s: "x", kind: "note", action: "remove", by: "agent", id: "abc123", text: "n", dream: true }),
-    ev({ t: at(132), s: "x", kind: "dream", auto: true }),
+    ev({ t: at(132), s: "x", kind: "dream", auto: true, tokens: 1500, cost: 0.012 }),
   ];
   const profile = { root: "/repo", notes: [makeNote([], "agent", "Run `pnpm codegen` first", "tsc failed")], overrides: 0, commands: ["pnpm run typecheck"] };
   const m = repoMetrics(profile, [scanA, scanB], events);
   assert.deepEqual([m.sessions, m.tasks, m.greenFirst, m.repaired, m.stopped, m.noChangeStops], [2, 3, 1, 1, 1, 1]);
   assert.deepEqual(m.repeated, [{ id: "a.jsonl#r2", ms: 8000 }]);
   assert.deepEqual(m.uncovered, { vitest: 1 });
-  assert.deepEqual([m.noteChanges, m.dreams], [{ added: 1, removed: 1, byDream: 1 }, { auto: 1, manual: 0 }]);
+  assert.deepEqual([m.noteChanges, m.dreams], [{ added: 1, removed: 1, byDream: 1 }, { auto: 1, manual: 0, tokens: 1500, cost: 0.012 }]);
   assert.deepEqual(m.relearn.map((r) => [r.sessions, r.errors]), [[2, 2]]);
   assert.equal(percentile([5, 1, 3, 2, 4], 0.5), 3);
 

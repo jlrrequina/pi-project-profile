@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import { agentDir } from "../config.ts";
 import { tildify } from "../fs-utils.ts";
+import { formatUsage } from "../profile/dream.ts";
 import { readHistory, type HistoryEvent } from "../profile/history.ts";
 import { MAX_AGENT_NOTES } from "../profile/memory.ts";
 import { loadStored, profilesDir } from "../profile/store.ts";
@@ -306,7 +307,8 @@ export interface RepoMetrics {
   uncovered: Record<string, number>;
   notes: { agent: number; user: number; chars: number };
   noteChanges: { added: number; removed: number; byDream: number };
-  dreams: { auto: number; manual: number };
+  /** Automatic and manual dreams; tokens and cost of the automatic ones (recorded from 1.7 on). */
+  dreams: { auto: number; manual: number; tokens: number; cost: number };
   tools: ToolStats;
   /** Shell errors with the same signature in two or more sessions of the repository. */
   relearn: Array<{ sig: string; sessions: number; errors: number; id: string }>;
@@ -320,7 +322,7 @@ const inc = (o: Record<string, number>, k: string, n = 1) => {
 
 /** One repository's numbers from its sessions, its profile and its gate history (already cut to the window). */
 export function repoMetrics(profile: RepoProfile, scans: SessionScan[], events: HistoryEvent[]): RepoMetrics {
-  const r: RepoMetrics = { root: profile.root, sessions: scans.length, tasks: 0, greenFirst: 0, repaired: 0, stopped: 0, verify: {}, noChangeStops: 0, waitsMs: [], repeated: [], findings: [], findingKinds: {}, env: {}, overrides: profile.overrides, uncovered: {}, notes: { agent: 0, user: 0, chars: 0 }, noteChanges: { added: 0, removed: 0, byDream: 0 }, dreams: { auto: 0, manual: 0 }, tools: {}, relearn: [], textChars: 0, profileSections: [] };
+  const r: RepoMetrics = { root: profile.root, sessions: scans.length, tasks: 0, greenFirst: 0, repaired: 0, stopped: 0, verify: {}, noChangeStops: 0, waitsMs: [], repeated: [], findings: [], findingKinds: {}, env: {}, overrides: profile.overrides, uncovered: {}, notes: { agent: 0, user: 0, chars: 0 }, noteChanges: { added: 0, removed: 0, byDream: 0 }, dreams: { auto: 0, manual: 0, tokens: 0, cost: 0 }, tools: {}, relearn: [], textChars: 0, profileSections: [] };
   for (const n of profile.notes) {
     if (n.by === "agent") r.notes.agent++;
     else r.notes.user++;
@@ -355,6 +357,8 @@ export function repoMetrics(profile: RepoProfile, scans: SessionScan[], events: 
     } else if (e.kind === "dream") {
       if (e.auto) r.dreams.auto++;
       else r.dreams.manual++;
+      r.dreams.tokens += e.tokens ?? 0;
+      r.dreams.cost += e.cost ?? 0;
     }
   }
   for (const t of tasks.values()) {
@@ -445,7 +449,7 @@ export function renderMetrics(repos: RepoMetrics[], head: { window: string; sess
   out.push("## Memory", "", "| repository | notes agent/user | remember calls (limit) | forget_note calls (unknown id) | notes added/removed (by dreams) | dreams auto/manual | shell errors recurring in ≥2 sessions | notes : searchable text |", "|---|---:|---:|---:|---:|---:|---:|---:|");
   for (const r of all) {
     const ratio = r.notes.chars && r.textChars ? `1 : ${Math.round(r.textChars / r.notes.chars).toLocaleString("en-US")}` : "–";
-    out.push(`| ${name(r)} | ${r.notes.agent}${r.notes.agent >= MAX_AGENT_NOTES ? " (full)" : ""}/${r.notes.user} | ${r.tools.remember?.calls ?? 0} (${errs(r, "remember", /^limit reached/)}) | ${r.tools.forget_note?.calls ?? 0} (${errs(r, "forget_note", /^no note with id/)}) | ${r.noteChanges.added}/${r.noteChanges.removed} (${r.noteChanges.byDream}) | ${r.dreams.auto}/${r.dreams.manual} | ${r.relearn.length} signatures, ${sum(r.relearn.map((x) => x.errors))} errors | ${ratio} |`);
+    out.push(`| ${name(r)} | ${r.notes.agent}${r.notes.agent >= MAX_AGENT_NOTES ? " (full)" : ""}/${r.notes.user} | ${r.tools.remember?.calls ?? 0} (${errs(r, "remember", /^limit reached/)}) | ${r.tools.forget_note?.calls ?? 0} (${errs(r, "forget_note", /^no note with id/)}) | ${r.noteChanges.added}/${r.noteChanges.removed} (${r.noteChanges.byDream}) | ${r.dreams.auto}/${r.dreams.manual}${r.dreams.tokens ? ` (${formatUsage(r.dreams.tokens, r.dreams.cost)})` : ""} | ${r.relearn.length} signatures, ${sum(r.relearn.map((x) => x.errors))} errors | ${ratio} |`);
   }
   out.push("");
 
