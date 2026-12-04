@@ -103,6 +103,7 @@ The model cannot invoke slash commands. When configuration must change, give the
 | A check runs the wrong command or the wrong tool | Detection picked a different script/CI step than intended | `/profile set <key> <cmd>` (or `-` to disable), then `/profile` to confirm |
 | "verify off (untrusted project)" in the status line | π has not granted project trust for this directory | Trust the project in π; the gate never runs in untrusted projects |
 | Tests never run | Tier is `ask` and the prompt was dismissed, or set to `deny` | `/profile tests allow` |
+| Tests did not run right after the user allowed them | The verification does not wait for the prompt: a Yes applies from the next verification | `/verify test` (the user) or `run_checks` with `tier: "test"` runs them now |
 | Check "unavailable: …" in `/profile` | Binary not on `PATH` / `node_modules/.bin` / venv; dependencies not installed | `/profile doctor` lists the install command; the user runs it, then `/profile refresh` |
 | Profile is stale after adding a tool | Cache keyed on manifests; a new binary is picked up at next run | `/profile refresh` |
 | A `Notes:` entry says scripts.lint runs a package's `lint`, which auto-fixes | A workspace script (`turbo run lint`, `pnpm -r lint`) reaches a package script with `--fix`/`--write` (it would rewrite files) or `--watch` | Nothing to fix: each package is checked with its own read-only checks. To run one command instead: `/profile set lint <read-only command>` |

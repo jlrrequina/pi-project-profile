@@ -213,6 +213,57 @@ test("gate: a failing check sends the agent back; on the next prompt the same fa
   rmSync(root, { recursive: true, force: true });
 });
 
+test("a permission question never holds the agent's run: the gate goes on without the tests, a late answer applies from the next verification; /verify waits for it", async () => {
+  const x = await load();
+  const root = tmp();
+  write(root, "package.json", JSON.stringify({ name: "demo", scripts: { test: `node -e "require('fs').appendFileSync('ran-tests.txt', 'x')"` } }));
+  write(root, "package-lock.json", "{}");
+  mkdirSync(join(root, "node_modules"), { recursive: true });
+  const asked: string[] = [];
+  const answers: Array<(choice: string | undefined) => void> = [];
+  // A user who is away: the question is shown and nobody answers it (until the test does).
+  const tui = { ...x.ctxFor(root), mode: "tui", hasUI: true, ui: { ...x.ctxFor(root).ui, select: (title: string) => new Promise<string | undefined>((resolve) => (asked.push(title), answers.push(resolve))) } };
+  const user = () => JSON.parse(readFileSync(profilePath(x.agent, realpathSync(root)), "utf8")).user;
+  const ran = () => (existsSync(join(root, "ran-tests.txt")) ? readFileSync(join(root, "ran-tests.txt"), "utf8").length : 0);
+  await x.emit("session_start", {}, tui);
+  const edit = async (content: string) => {
+    const event = { toolName: "write", input: { path: "src/a.js", content }, content: [{ type: "text", text: "ok" }], isError: false };
+    await x.emit("tool_call", { toolName: "write", input: event.input }, tui);
+    write(root, "src/a.js", content);
+    await x.emit("tool_result", event, tui);
+  };
+  await x.emit("before_agent_start", prompt(), tui);
+  await edit("exports.a = 1;\n");
+  // Nobody answers, so a gate that waits for the answer never settles; the guard only has to outlast a slow runner.
+  const held = Symbol("held");
+  let guard: ReturnType<typeof setTimeout> | undefined;
+  const first = await Promise.race([x.emit("agent_before_settle", settle(), tui), new Promise((r) => (guard = setTimeout(() => r(held), 30_000)))]);
+  clearTimeout(guard);
+  assert.notEqual(first, held, "the run settled while the question was open");
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0]!.includes("run tests"), asked[0]);
+  assert.equal(ran(), 0, "no tests without an answer");
+  // The answer comes later: it applies from the next verification on.
+  answers[0]!("Yes, always for this repo — npm test");
+  await until(() => user().permissions.tests === "allow");
+  assert.ok(x.notes.some(([, m]) => m.includes("from the next verification")), JSON.stringify(x.notes));
+  await x.emit("before_agent_start", prompt(), tui);
+  await edit("exports.a = 2;\n");
+  await x.emit("agent_before_settle", settle(), tui);
+  assert.equal(ran(), 1, "the tests ran in the next verification");
+  assert.equal(asked.length, 1, "asked once");
+  // /verify is typed by a user who is present: it waits for the answer.
+  await x.command("/profile tests ask", tui);
+  const verify = x.command("/verify test", tui);
+  await until(() => asked.length === 2);
+  assert.equal(await Promise.race([verify.then(() => "done"), new Promise((r) => setTimeout(() => r("waiting"), 200))]), "waiting");
+  answers[1]!("Yes, always for this repo — npm test");
+  await verify;
+  assert.equal(ran(), 2, "/verify ran the tests after the answer");
+  x.cleanup();
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("a check that cannot run is reported to the model once, not only as a UI toast", async () => {
   const x = await load();
   const root = tmp();

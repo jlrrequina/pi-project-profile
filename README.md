@@ -172,7 +172,7 @@ Yes, with the `remember` tool: a note with the evidence for it, at most 25 per r
 
 ### Will it run my tests or builds automatically?
 
-Only after you allow it once per repository (`/profile tests allow`, or answer the prompt the first time). Typecheck and lint run automatically because they are read-only. Installs, migrations, deploys and commands that need the network are never run.
+Only after you allow it once per repository (`/profile tests allow`, or answer the prompt the first time). The agent's run never waits for that prompt: the verification goes on without the tests, and a Yes applies from the next verification (`/verify test` runs them at once). Typecheck and lint run automatically because they are read-only. Installs, migrations, deploys and commands that need the network are never run.
 
 ### What happens when a check fails?
 

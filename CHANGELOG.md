@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The agent's run no longer waits for the test and build prompt.** In a repository where you had not yet allowed or denied tests or builds, the first verification of each session asked twice (tests, then builds) and waited for each answer, up to 90 seconds. A user who was away held the agent's result for up to three minutes, in every session: in the sessions measured, the first verification of a session took 180–197 s where later ones took 23 s at p90. The verification now goes on without the tier and leaves the prompt open. A Yes applies from the next verification, and `/verify test` runs the tests at once. `run_checks` does not wait either; `/verify` still waits, because you typed it. One prompt is open at a time, and the end of the session closes it.
+
 ## 1.6.1 — 2026-12-01
 
 - `/profile notes rm <id>` and the `forget_note` tool find a note whose id is all digits. A note id is 6 hex characters, so about 6 in 100 ids have digits only, such as `060599`. Both read such an id as a position in the list and reported that the note did not exist. An id now matches first, and a number that is no note's id is still a position.

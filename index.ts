@@ -136,6 +136,8 @@ interface SessionState {
   stale: Map<string, string>;
   /** Short random id that groups this session's history events (prompt seq restarts per session). */
   sessionId: string;
+  /** The test/build permission question on screen, if any: the next question waits for it, so the user sees one at a time. */
+  question: Promise<void>;
   /**
    * A `/profile dream` run is in progress: the agent consolidates notes and may remove the user's. Set by the
    * command; cleared by the next user-started run and at the run's first settle boundary. Session-level because
@@ -193,7 +195,43 @@ export default function projectProfile(pi: ExtensionAPI) {
     }
   }
 
-  function makeHooks(ctx: ExtensionContext, signal: AbortSignal, opts: { interactive: boolean; baseline?: boolean }): GateHooks {
+  /**
+   * Ask whether a confirm tier (tests, builds) may run in this repository, and keep a Yes or Never. One question at a
+   * time; the end of the session dismisses an open one. `later`: nobody waits for the answer, so a Yes says that it
+   * applies from the next verification on.
+   */
+  function askPermission(ctx: ExtensionContext, stored: StoredProfile, tier: Tier, planned: PlannedCheck[], later: boolean): Promise<"allow" | "deny" | "skip"> {
+    const st = s!;
+    const cmds = uniq(planned.map((p) => p.check.cmd.replace(" <files>", "")));
+    const name = stored.detected.name ?? basename(st.root);
+    const label = tier === "test" ? "tests" : "builds";
+    const answer = st.question.then(async (): Promise<"allow" | "deny" | "skip"> => {
+      let choice: string | undefined;
+      try {
+        choice = await ctx.ui.select(`project-profile: run ${label} in ${name} after the agent's changes?`, [`Yes, always for this repo — ${cmds.join(" · ")}`, "Not now (ask again next session)", `Never for this repo`], { timeout: 90_000, signal: st.abort.signal });
+      } catch {
+        choice = undefined;
+      }
+      if (!choice?.startsWith("Yes") && !choice?.startsWith("Never")) return "skip";
+      const decision = choice.startsWith("Yes") ? "allow" : "deny";
+      updateUser(dir, stored, (u) => {
+        u.permissions[tier === "test" ? "tests" : "build"] = decision;
+      });
+      invalidateSection();
+      if (later && decision === "allow") notify(ctx, `project-profile: ${label} run in ${name} from the next verification on — /verify ${tier} runs them now`, "info");
+      return decision;
+    }).catch((): "skip" => "skip"); // nobody may await it: a failed write must not reject the chain of later questions
+    st.question = answer.then(() => undefined);
+    return answer;
+  }
+
+  /**
+   * `ask`: what a confirm tier whose permission is still open does. `wait` asks and waits for the answer (`/verify`: the
+   * user typed it, so the user is there). `background` asks and goes on without the tier: the gate and `run_checks` run
+   * while the user may be away, and a dialog that nobody answers held the agent's run for its whole timeout, once for
+   * tests and once for builds. `never` does not ask (background runs and per-turn checks).
+   */
+  function makeHooks(ctx: ExtensionContext, signal: AbortSignal, opts: { ask: "wait" | "background" | "never"; baseline?: boolean }): GateHooks {
     return {
       broken: s!.broken,
       baseline: opts.baseline === false ? undefined : (check) => s!.promptBaseline.get(checkKey(check)),
@@ -205,34 +243,13 @@ export default function projectProfile(pi: ExtensionAPI) {
         if (!stored) return "skip";
         const cur = tierAllowed(tier, stored, st.config);
         if (cur !== "ask") return cur;
-        if (!ctx.hasUI || !opts.interactive) return "skip";
+        if (!ctx.hasUI || opts.ask === "never") return "skip";
         if (st.askedThisSession.has(tier)) return "skip";
-        const cmds = uniq(planned.map((p) => p.check.cmd.replace(" <files>", "")));
-        const name = stored.detected.name ?? basename(st.root);
-        setStatus(ctx, `? ${tier} permission`);
-        const label = tier === "test" ? "tests" : "builds";
-        let choice: string | undefined;
-        try {
-          choice = await ctx.ui.select(`project-profile: run ${label} in ${name} after the agent's changes?`, [`Yes, always for this repo — ${cmds.join(" · ")}`, "Not now (ask again next session)", `Never for this repo`], { timeout: 90_000 });
-        } catch {
-          choice = undefined;
-        }
-        if (choice?.startsWith("Yes")) {
-          updateUser(dir, stored, (u) => {
-            u.permissions[tier === "test" ? "tests" : "build"] = "allow";
-          });
-          invalidateSection();
-          return "allow";
-        }
-        if (choice?.startsWith("Never")) {
-          updateUser(dir, stored, (u) => {
-            u.permissions[tier === "test" ? "tests" : "build"] = "deny";
-          });
-          invalidateSection();
-          return "deny";
-        }
         st.askedThisSession.add(tier);
-        return "skip";
+        const answer = askPermission(ctx, stored, tier, planned, opts.ask === "background");
+        if (opts.ask === "background") return "skip";
+        setStatus(ctx, `? ${tier} permission`);
+        return answer;
       },
     };
   }
@@ -379,7 +396,7 @@ export default function projectProfile(pi: ExtensionAPI) {
     st.abort.signal.addEventListener("abort", () => abort.abort(), { once: true });
     const entry = { promise: Promise.resolve(), done: false, abort };
     entry.promise = (async () => {
-      const hooks = makeHooks(ctx, abort.signal, { interactive: false, baseline: false });
+      const hooks = makeHooks(ctx, abort.signal, { ask: "never", baseline: false });
       hooks.stopOnRed = false;
       hooks.broken = new Map(); // an aborted or discarded run must not disable checks for the session
       hooks.progress = (t) => setStatus(ctx, `\u23f3 baseline ${t}`);
@@ -690,6 +707,7 @@ export default function projectProfile(pi: ExtensionAPI) {
       generatedWarned: new Set(),
       stale: new Map(),
       sessionId: Math.random().toString(36).slice(2, 8),
+      question: Promise.resolve(),
       dreaming: false,
       mode: ctx.mode,
       hasUI: ctx.hasUI,
@@ -899,7 +917,7 @@ export default function projectProfile(pi: ExtensionAPI) {
       const total = TIER_ORDER.reduce((n, t) => n + (plan.byTier.get(t)?.length ?? 0), 0);
       if (total === 0) return boundary(event.entries, [], false, findingsDraft(ctx, found));
       await stopBaselines();
-      const hooks = makeHooks(ctx, st.abort.signal, { interactive: true });
+      const hooks = makeHooks(ctx, st.abort.signal, { ask: "background" });
       setStatus(ctx, "⏳ verifying…");
       const verdict = await runGate(plan, st.config, hooks);
       recordDiag(verdict);
@@ -1008,7 +1026,7 @@ export default function projectProfile(pi: ExtensionAPI) {
       const plan = await buildGatePlan(Array.from(files).sort(), { unscoped: false });
       for (const t of TIER_ORDER) if (t !== "syntax" && t !== "fast") plan.byTier.set(t, []);
       if ((plan.byTier.get("syntax")?.length ?? 0) + (plan.byTier.get("fast")?.length ?? 0) === 0) return;
-      const hooks = makeHooks(ctx, st.abort.signal, { interactive: false });
+      const hooks = makeHooks(ctx, st.abort.signal, { ask: "never" });
       setStatus(ctx, "⏳ fast check…");
       const verdict = await runGate(plan, st.config, hooks);
       recordDiag(verdict);
@@ -1033,7 +1051,7 @@ export default function projectProfile(pi: ExtensionAPI) {
   });
 
   // ------------------------------------------------------------------ manual verification (command + tool)
-  async function manualVerify(ctx: ExtensionContext, opts: { tiers?: Tier[]; files?: string[]; interactive: boolean; baseline: boolean }): Promise<GateVerdict | undefined> {
+  async function manualVerify(ctx: ExtensionContext, opts: { tiers?: Tier[]; files?: string[]; ask: "wait" | "background"; baseline: boolean }): Promise<GateVerdict | undefined> {
     if (!s || !s.stored) return undefined;
     const st = s;
     if (st.gateRunning) {
@@ -1050,7 +1068,7 @@ export default function projectProfile(pi: ExtensionAPI) {
       if (files.length === 0 && planned() === 0 && nested.length === 1) plan = await buildGatePlan([], { unscoped: true, roots: [join(st.root, nested[0]!)] });
       if (opts.tiers) for (const t of TIER_ORDER) if (!opts.tiers.includes(t)) plan.byTier.set(t, []);
       await stopBaselines();
-      const hooks = makeHooks(ctx, st.abort.signal, { interactive: opts.interactive, baseline: opts.baseline });
+      const hooks = makeHooks(ctx, st.abort.signal, { ask: opts.ask, baseline: opts.baseline });
       hooks.stopOnRed = false;
       setStatus(ctx, "⏳ verifying…");
       const verdict = await runGate(plan, st.config, hooks);
@@ -1101,7 +1119,7 @@ export default function projectProfile(pi: ExtensionAPI) {
         tiers = undefined;
       } else if (!parts[0]) tiers = ["syntax", "fast", "lint"];
       const files = parts;
-      const verdict = await manualVerify(ctx, { tiers, files, interactive: true, baseline: false });
+      const verdict = await manualVerify(ctx, { tiers, files, ask: "wait", baseline: false });
       if (!verdict) return;
       const md = `## /verify — ${verdict.status} (${(verdict.durationMs / 1000).toFixed(1)}s)\n\n${verdictReport(verdict)}`;
       showReport(md);
@@ -1140,7 +1158,7 @@ export default function projectProfile(pi: ExtensionAPI) {
     }),
     async execute(_id, params, _signal, _onUpdate, ctx) {
       const tiers: Tier[] | undefined = params.tier === "all" ? undefined : params.tier ? ["syntax", params.tier] : ["syntax", "fast", "lint"];
-      const verdict = await manualVerify(ctx, { tiers, files: params.files, interactive: true, baseline: true });
+      const verdict = await manualVerify(ctx, { tiers, files: params.files, ask: "background", baseline: true });
       if (!verdict) return { content: [{ type: "text", text: "verification unavailable (no profile or a run is already in progress)" }], details: undefined, isError: true };
       const text = `verification: ${verdict.status} (${(verdict.durationMs / 1000).toFixed(1)}s)\n${verdictReport(verdict).replace(/\*\*/g, "")}`;
       const data = { status: verdict.status, runs: verdict.runs.map((r) => ({ id: r.check.id, label: r.check.label, status: r.status, exitCode: r.exitCode, durationMs: r.durationMs, summary: r.summary })) };
