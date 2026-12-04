@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **The agent's run no longer waits for the test and build prompt.** In a repository where you had not yet allowed or denied tests or builds, the first verification of each session asked twice (tests, then builds) and waited for each answer, up to 90 seconds. A user who was away held the agent's result for up to three minutes, in every session: in the sessions measured, the first verification of a session took 180–197 s where later ones took 23 s at p90. The verification now goes on without the tier and leaves the prompt open. A Yes applies from the next verification, and `/verify test` runs the tests at once. `run_checks` does not wait either; `/verify` still waits, because you typed it. One prompt is open at a time, and the end of the session closes it.
+- The review no longer reports a stale lockfile, and so no longer sends the agent back, when a shell command (`npm install`, `pnpm add`) rewrote the lockfile and the task committed it. The lockfile was then in no list of changed files, because the working tree was clean again. A lockfile written after the task started now counts as updated.
 - The history keeps what each automatic dream cost (tokens, and dollars when the provider reports them), and `/profile history` adds it up next to the dreams. Before, the cost was told once and then lost, so whether the dreams earn their cost could not be measured.
 
 ## 1.6.1 — 2026-12-01

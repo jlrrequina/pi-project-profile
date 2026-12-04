@@ -405,6 +405,20 @@ export interface FindingsInput {
   before: (abs: string) => Before;
   /** Is this path ignored by git? (undefined = cannot tell) */
   ignored?: (abs: string) => boolean | undefined;
+  /**
+   * When the task started (ms). A lockfile written since then is updated, even when it is in no list of changed
+   * files: a shell command (`npm install`) rewrote it and the task committed it, so the working tree is clean again.
+   */
+  since?: number;
+}
+
+function writtenSince(abs: string, since: number | undefined): boolean {
+  if (since === undefined) return false;
+  try {
+    return statSync(abs).mtimeMs >= since;
+  } catch {
+    return false;
+  }
 }
 
 /** Findings for the task's changes, grouped (one entry per kind/file/pattern) and sorted. */
@@ -483,7 +497,7 @@ export function collectFindings(input: FindingsInput): Finding[] {
       const grew = rule.additionsOnly ? fa !== undefined && fa.split("\n").some((m) => m && !(fb ?? "").split("\n").includes(m)) : fb !== fa;
       if (fb !== undefined && fa !== undefined && grew) {
         const lock = findLock(abs, rule, input.gitRoot ?? input.root);
-        if (lock && !changed.has(lock.abs)) add("lockfile", file, `dependencies changed but ${base(lock.abs)} was not updated`, [], { fix: lock.fix });
+        if (lock && !changed.has(lock.abs) && !writtenSince(lock.abs, input.since)) add("lockfile", file, `dependencies changed but ${base(lock.abs)} was not updated`, [], { fix: lock.fix });
       }
     }
   }

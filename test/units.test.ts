@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { test } from "node:test";
@@ -1301,6 +1301,13 @@ test("diff guard: suppressions, focus/skip, stubs, loosened configs, removed/del
   // lockfile updated alongside → no drift; unknown history (SKIP) → never attributed
   const again = collectFindings({ root, files: [...files, join(root, "pnpm-lock.yaml")], before: (abs) => (before.has(abs) ? before.get(abs)! : SKIP) });
   assert.ok(!again.some((f) => f.kind === "lockfile" && f.file === "package.json"));
+  // a shell command (npm install) rewrote the lockfile and the task committed it: it is in no list of changed files, but it was written after the task started
+  const since = Date.now() - 1000;
+  const lockStale = (s: number) => collectFindings({ root, files, before: (abs) => (before.has(abs) ? before.get(abs)! : SKIP), since: s }).some((f) => f.kind === "lockfile" && f.file === "package.json");
+  utimesSync(join(root, "pnpm-lock.yaml"), new Date(), new Date());
+  assert.equal(lockStale(since), false);
+  utimesSync(join(root, "pnpm-lock.yaml"), new Date(since - 60_000), new Date(since - 60_000));
+  assert.equal(lockStale(since), true, "a lockfile last written before the task is still stale");
   assert.equal(collectFindings({ root, files, before: () => SKIP }).filter((f) => f.kind !== "deleted-test").length, 0);
   rmSync(root, { recursive: true, force: true });
 });

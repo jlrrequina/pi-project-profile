@@ -66,6 +66,8 @@ const MAX_BASELINES = 4;
 
 interface PromptState {
   seq: number;
+  /** When the prompt started (ms): the review counts a lockfile written since then as updated. */
+  started: number;
   repairRound: number;
   pendingRepair: boolean;
   finalized: boolean;
@@ -88,7 +90,7 @@ interface PromptState {
 }
 
 function newPrompt(seq: number): PromptState {
-  return { seq, repairRound: 0, pendingRepair: false, finalized: false, mustRun: [], orig: new Map(), files: new Set(), reported: new Set(), findingsContinued: false, mutations: 0, failedTiers: new Set() };
+  return { seq, started: Date.now(), repairRound: 0, pendingRepair: false, finalized: false, mustRun: [], orig: new Map(), files: new Set(), reported: new Set(), findingsContinued: false, mutations: 0, failedTiers: new Set() };
 }
 
 interface SessionState {
@@ -480,7 +482,7 @@ export default function projectProfile(pi: ExtensionAPI) {
     if (!st.config.verify.guard || st.prompt.files.size === 0) return [];
     // node_modules, build output, …: not the project's code, never committed
     const files = Array.from(st.prompt.files).filter((f) => !isIgnoredPath(f, st.config.ignoreDirs)).sort();
-    const all = collectFindings({ root: st.root, gitRoot: st.gitRoot, files, before: beforeContent, ignored: gitIgnored });
+    const all = collectFindings({ root: st.root, gitRoot: st.gitRoot, files, before: beforeContent, ignored: gitIgnored, since: st.prompt.started });
     const fresh = all.filter((f) => !st.prompt.reported.has(f.key));
     for (const f of fresh) st.prompt.reported.add(f.key);
     return fresh;
