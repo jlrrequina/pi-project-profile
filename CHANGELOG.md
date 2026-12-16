@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.8.0 — 2026-12-16
+
 - **The agent can keep 50 notes per repository instead of 25.** In a large repository, the agent's notes filled all 25 places. `remember` then refused a new note 20 times in 14 sessions, and in 7 of those sessions the agent saved nothing after the refusal. The automatic dream starts at once near the limit, so it ran after almost every note change there (22 dreams since 1.6.0). The limit is now 50, and the dream starts at once from 40 agent notes (80% of the limit) instead of 20.
 - **A note that is too long is refused, not cut.** `remember`, `/profile note` and the automatic dream cut a note at 300 characters (evidence at 200) with "…" and reported success, so the end of the note was lost without a word. In the sessions measured, 35 of 103 `remember` calls were longer than 300 characters, and 16 of 48 stored agent notes ended in "…". Such a note is now refused with its length ("the note is 342 characters (max 300)"), and the agent shortens it and calls again. The limits stay 300 and 200, so notes stay short. Notes saved before keep their text.
 - Tested with π 1.9.1. The tests now run on `@earendil-works/pi-coding-agent` 1.9.1 (1.7.0 was tested on 1.7.0) and pass. The supported π versions do not change.
