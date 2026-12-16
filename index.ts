@@ -34,7 +34,7 @@ import { baselinePath, gitHead, loadBaseline, saveBaseline, treeFingerprint } fr
 import { collectFindings, formatFinding, headContent, isWeakening, mustFix, readForDiff, SKIP, type Before, type Finding } from "./verify/findings.ts";
 import { fixHint } from "./verify/hints.ts";
 import { doctorReport } from "./profile/doctor.ts";
-import { duplicateOf, findNote, listNotes, makeNote, MAX_AGENT_NOTES, MAX_EVIDENCE_CHARS, MAX_NOTE_CHARS, redundantOverrides, validateNotes } from "./profile/memory.ts";
+import { duplicateOf, findNote, listNotes, makeNote, MAX_AGENT_NOTES, MAX_EVIDENCE_CHARS, MAX_NOTE_CHARS, noteLengthError, redundantOverrides, validateNotes } from "./profile/memory.ts";
 import { appendHistory, historyForDream, historyPath, readHistory, renderHistory, summarizeHistory, type HistoryInput } from "./profile/history.ts";
 import { describeDream, DREAM_LOCK_STALE_MS, dreamDue, dreamPrompt, dreamRead, dreamSearch, formatUsage, planChanges, runDream, type DreamModel, type DreamOutcome, type DreamRun } from "./profile/dream.ts";
 import { discoverRules, generatedPatterns, generatedReason, matchingRules, nestedInstructionFiles, readInstruction, renderInjection, type InjectionPart, type ScopedRule } from "./profile/scoped.ts";
@@ -1189,6 +1189,8 @@ export default function projectProfile(pi: ExtensionAPI) {
         const stored = s.stored;
         const text = params.text.trim();
         if (!text) return fail("the note is empty");
+        const tooLong = noteLengthError(text, params.evidence);
+        if (tooLong) return fail(`nothing saved: ${tooLong}. Shorten it and call remember again.`);
         const dup = duplicateOf(stored.user.notes, text);
         if (dup) return { content: [{ type: "text" as const, text: `already noted as [${dup.id}] (${dup.by}); nothing saved` }], details: undefined };
         const agentNotes = stored.user.notes.filter((n) => n.by === "agent").length;
@@ -1398,6 +1400,11 @@ export default function projectProfile(pi: ExtensionAPI) {
           if (!stored) return;
           if (!restStr) {
             notify(ctx, "usage: /profile note <text>", "warning");
+            return;
+          }
+          const tooLong = noteLengthError(restStr);
+          if (tooLong) {
+            notify(ctx, `project-profile: nothing saved — ${tooLong}`, "warning");
             return;
           }
           let saved = "";

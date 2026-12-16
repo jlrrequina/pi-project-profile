@@ -9,7 +9,7 @@ import { detectProject, findProjectRoot, nearestProjectDir } from "../detect/ind
 import { clearWhichCache, executableCandidates, expandDirGlob, findNodeBin, stripJsonComments, tryLock, withLockSync } from "../fs-utils.ts";
 import { effectiveChecks, renderPromptSection, renderReport, tierAllowed } from "../profile/render.ts";
 import { emptyUserData, isStale, loadOrDetect, loadStored, profilePath, saveStored, updateUser } from "../profile/store.ts";
-import { duplicateOf, findNote, listNotes, makeNote, migrateNotes, pathTokens, redundantOverrides, renderNotes, validateNotes } from "../profile/memory.ts";
+import { duplicateOf, findNote, listNotes, makeNote, migrateNotes, noteLengthError, pathTokens, redundantOverrides, renderNotes, validateNotes } from "../profile/memory.ts";
 import { appendHistory, HISTORY_MAX_BYTES, historyForDream, historyPath, readHistory, renderHistory, summarizeHistory, type HistoryEvent } from "../profile/history.ts";
 import { describeDream, DREAM_MAX_STEPS, DREAM_TOOL_BUDGET, dreamDue, dreamRead, dreamSearch, formatUsage, parseChanges, planChanges, runDream, type DreamModel, type DreamReply, type DreamTools } from "../profile/dream.ts";
 import { BASELINE_MAX_AGE_MS, baselinePath, gitHead, loadBaseline, saveBaseline, treeFingerprint } from "../verify/baseline-cache.ts";
@@ -536,7 +536,13 @@ test("notes: legacy strings migrate to user notes with stable ids; new notes car
   assert.deepEqual([a.text, a.by, a.at, a.evidence], ["tests need `DATABASE_URL` set", "agent", "2026-05-06", "npm test failed without it"]);
   const b = makeNote([a], "agent", a.text, undefined, "2026-05-06");
   assert.notEqual(b.id, a.id, "same text on the same day still gets a distinct id");
-  assert.ok(makeNote([], "user", "x".repeat(1000)).text.length <= 300, "text is clamped");
+  // a note is never cut: over the limit it is refused with its length, counted after the whitespace folding that makeNote applies
+  assert.equal(noteLengthError("x".repeat(300), "e".repeat(200)), undefined);
+  assert.equal(noteLengthError(` ${"x".repeat(298)}  y `), undefined, "folded whitespace does not count");
+  assert.equal(noteLengthError("x".repeat(301)), "the note is 301 characters (max 300)");
+  assert.equal(noteLengthError("ok", "e".repeat(201)), "the evidence is 201 characters (max 200)");
+  assert.equal(noteLengthError("x".repeat(301), "e".repeat(201)), "the note is 301 characters (max 300); the evidence is 201 characters (max 200)");
+  assert.throws(() => makeNote([], "user", "x".repeat(301)), /the note is 301 characters \(max 300\)/);
   assert.equal(findNote([a, b], "2"), b);
   assert.equal(findNote([a, b], a.id), a);
   assert.equal(findNote([a, b], "9"), undefined);
@@ -597,8 +603,9 @@ test("dream gate: an agent note and new material, then many agent notes or enoug
   assert.deepEqual(due([agent], [...dreamt, noteEv(2, "d")]), { due: true, why: "3 sessions and 28 h since the last dream" });
   assert.deepEqual(due([agent], [...three, ev(5, "b", { kind: "dream" }), noteEv(4, "c"), verdict(3, "d")]), { due: false, why: "the last dream was 5 h ago" });
   // near the agent-note limit it does not wait
-  const many = Array.from({ length: 20 }, (_, i) => makeNote([], "agent", `fact ${i}`, undefined, "2026-11-01"));
-  assert.deepEqual(due(many, [...three, ev(1, "b", { kind: "dream" }), noteEv(0.5, "now")]), { due: true, why: "20 of 25 agent notes" });
+  const many = Array.from({ length: 40 }, (_, i) => makeNote([], "agent", `fact ${i}`, undefined, "2026-11-01"));
+  assert.deepEqual(due(many, [...three, ev(1, "b", { kind: "dream" }), noteEv(0.5, "now")]), { due: true, why: "40 of 50 agent notes" });
+  assert.deepEqual(due(many.slice(1), [...three, ev(1, "b", { kind: "dream" }), noteEv(0.5, "now")]), { due: false, why: "the last dream was 1 h ago" }, "below 40 it waits");
   assert.equal(due(many, [...three, ev(1, "b", { kind: "dream" })]).due, false, "but it needs new material");
   // an agent note the sleep pass flagged is material on its own
   assert.equal(due([agent], dreamt, new Map([[agent.id, "`x/y` does not exist"]])).due, true);
@@ -649,8 +656,11 @@ test("dream changes: agent notes are removed, merged or rewritten with evidence;
   ]);
   assert.deepEqual(parseChanges({ remove: "x", add: [1] }).errors, ["remove must be a list", "add: each entry must be an object"]);
   assert.deepEqual(planChanges(notes, parseChanges({ remove: [{ id: a1.id }], add: [{ text: "m", evidence: "e", replaces: [a1.id] }] }).changes).errors, [`add "m": [${a1.id}] is already removed or replaced`]);
-  const full = Array.from({ length: 25 }, (_, i) => makeNote([], "agent", `fact ${i}`, undefined, "2026-11-01"));
-  assert.deepEqual(planChanges(full, parseChanges({ add: [{ text: "one more", evidence: "e" }] }).changes).errors, ['add "one more": it would make more than 25 agent notes']);
+  const full = Array.from({ length: 50 }, (_, i) => makeNote([], "agent", `fact ${i}`, undefined, "2026-11-01"));
+  assert.deepEqual(planChanges(full, parseChanges({ add: [{ text: "one more", evidence: "e" }] }).changes).errors, ['add "one more": it would make more than 50 agent notes']);
+  // an over-long note is refused, never cut
+  const long = parseChanges({ add: [{ text: "y".repeat(301), evidence: "e" }, { text: "short", evidence: "e".repeat(201) }] }).changes;
+  assert.deepEqual(planChanges(notes, long).errors, [`add "${"y".repeat(39)}…": the note is 301 characters (max 300)`, 'add "short": the evidence is 201 characters (max 200)']);
   // applied to notes that changed during the dream: the change whose note is gone is left out, the rest applies
   const later = planChanges([a1, u1, a3], parsed.changes, "2026-11-20");
   assert.equal(later.errors.length, 1);

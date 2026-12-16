@@ -18,13 +18,13 @@ import type { Note } from "../types.ts";
 import { holdsPrivateKey, isEnvFile, redactSecrets } from "../verify/findings.ts";
 import { runCommand } from "../verify/run.ts";
 import type { HistoryEvent } from "./history.ts";
-import { duplicateOf, listNotes, makeNote, MAX_AGENT_NOTES } from "./memory.ts";
+import { duplicateOf, listNotes, makeNote, MAX_AGENT_NOTES, MAX_EVIDENCE_CHARS, MAX_NOTE_CHARS, noteLengthError } from "./memory.ts";
 
 /** Hours and sessions (this one included) since the last dream before the next one may start. */
 export const DREAM_MIN_HOURS = 24;
 export const DREAM_MIN_SESSIONS = 3;
-/** From this many agent notes on, the dream does not wait for the hours and sessions. */
-export const DREAM_NEAR_LIMIT = 20;
+/** From this many agent notes on (80% of the limit), the dream does not wait for the hours and sessions. */
+export const DREAM_NEAR_LIMIT = Math.ceil(MAX_AGENT_NOTES * 0.8);
 /** Model calls per dream. */
 export const DREAM_MAX_STEPS = 12;
 /** Characters of read and search output per dream. */
@@ -127,8 +127,8 @@ export const DREAM_TOOLS = [
       add: Type.Optional(
         Type.Array(
           Type.Object({
-            text: Type.String({ description: "The note: one or two sentences, paths and commands in backticks." }),
-            evidence: Type.String({ description: "How you verified it: what you read or found." }),
+            text: Type.String({ description: `The note: one or two sentences (max ${MAX_NOTE_CHARS} characters), paths and commands in backticks.` }),
+            evidence: Type.String({ description: `How you verified it: what you read or found (max ${MAX_EVIDENCE_CHARS} characters).` }),
             replaces: Type.Optional(Type.Array(Type.String(), { description: "Ids of the agent notes that this note replaces (a merge, or the same note with evidence). Empty for a new note." })),
           }),
           { description: "Agent notes to add." },
@@ -285,6 +285,11 @@ export function planChanges(notes: Note[], changes: DreamChanges, at?: string): 
     }
     if (!a.evidence) {
       errors.push(`${label}: evidence is required (what you read or found)`);
+      continue;
+    }
+    const tooLong = noteLengthError(a.text, a.evidence);
+    if (tooLong) {
+      errors.push(`${label}: ${tooLong}`);
       continue;
     }
     const bad = a.replaces.map(notAgentNote).find((x) => x !== undefined);

@@ -14,13 +14,13 @@
  */
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { clampText, sha1 } from "../fs-utils.ts";
+import { sha1 } from "../fs-utils.ts";
 import type { Note, StoredProfile } from "../types.ts";
 
 export const MAX_NOTE_CHARS = 300;
 export const MAX_EVIDENCE_CHARS = 200;
 /** Agent-written notes per repository. Beyond it the agent must merge or remove before it adds. */
-export const MAX_AGENT_NOTES = 25;
+export const MAX_AGENT_NOTES = 50;
 
 function noteId(seed: string): string {
   return sha1(seed).slice(0, 6);
@@ -50,15 +50,35 @@ export function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-/** A new note with an id that no existing note has. Text and evidence are trimmed and clamped. */
+/** Text as a note stores it: trimmed, each run of whitespace one space. */
+function fold(s: string): string {
+  return s.trim().replace(/\s+/g, " ");
+}
+
+/**
+ * Why a note cannot be saved as given: its text or evidence is over the limit, counted as stored.
+ * A note is never cut (a cut note loses its end without a word), so every caller refuses it with this reason.
+ */
+export function noteLengthError(text: string, evidence?: string): string | undefined {
+  const errors: string[] = [];
+  const t = fold(text).length;
+  if (t > MAX_NOTE_CHARS) errors.push(`the note is ${t} characters (max ${MAX_NOTE_CHARS})`);
+  const e = fold(evidence ?? "").length;
+  if (e > MAX_EVIDENCE_CHARS) errors.push(`the evidence is ${e} characters (max ${MAX_EVIDENCE_CHARS})`);
+  return errors.length ? errors.join("; ") : undefined;
+}
+
+/** A new note with an id that no existing note has. Text and evidence are folded; over a limit it throws (`noteLengthError`). */
 export function makeNote(existing: Note[], by: Note["by"], text: string, evidence?: string, at = today()): Note {
-  const t = clampText(text.trim().replace(/\s+/g, " "), MAX_NOTE_CHARS);
+  const tooLong = noteLengthError(text, evidence);
+  if (tooLong) throw new RangeError(tooLong);
+  const t = fold(text);
   const ids = new Set(existing.map((n) => n.id));
   let id = noteId(`${at}|${t}`);
   for (let i = 0; ids.has(id); i++) id = noteId(`${at}|${t}|${i}`);
   const note: Note = { id, text: t, by, at };
-  const e = evidence?.trim().replace(/\s+/g, " ");
-  if (e) note.evidence = clampText(e, MAX_EVIDENCE_CHARS);
+  const e = fold(evidence ?? "");
+  if (e) note.evidence = e;
   return note;
 }
 

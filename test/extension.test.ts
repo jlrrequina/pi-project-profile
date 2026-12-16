@@ -640,11 +640,20 @@ test("memory tools: remember saves an agent note with evidence, forget_note prot
   assert.ok(!gone.error && gone.text.startsWith(`removed note [${id}] (agent). 1 note left.`), gone.text);
   assert.ok(x.notes.at(-1)![1].includes("the agent removed note") && x.notes.at(-1)![1].includes("the README now documents it"));
 
+  // a note over the limit is refused with its length, never cut
+  const long = await call("remember", { text: "y".repeat(301), evidence: "ran it" });
+  assert.ok(long.error && long.text === "nothing saved: the note is 301 characters (max 300). Shorten it and call remember again.", long.text);
+  const longEvidence = await call("remember", { text: "A short fact", evidence: "e".repeat(201) });
+  assert.ok(longEvidence.error && longEvidence.text.includes("the evidence is 201 characters (max 200)"), longEvidence.text);
+  await x.command(`/profile note ${"z".repeat(301)}`, ctx);
+  assert.deepEqual(x.notes.at(-1), ["warning", "project-profile: nothing saved — the note is 301 characters (max 300)"]);
+  assert.equal(user().notes.length, 1, "nothing saved");
+
   // the agent-note limit
-  for (let i = 0; i < 25; i++) assert.ok(!(await call("remember", { text: `fact number ${i} about this project` })).error);
+  for (let i = 0; i < 50; i++) assert.ok(!(await call("remember", { text: `fact number ${i} about this project` })).error);
   const full = await call("remember", { text: "one too many" });
-  assert.ok(full.error && full.text.includes("limit reached: 25 agent notes"), full.text);
-  assert.equal(user().notes.length, 26);
+  assert.ok(full.error && full.text.includes("limit reached: 50 agent notes"), full.text);
+  assert.equal(user().notes.length, 51);
 
   // /profile dream: the message lists the notes with ids and the history, asks for consolidation, and lets the run remove user notes
   await x.command("/profile dream", ctx);
@@ -654,7 +663,7 @@ test("memory tools: remember saves an agent note with evidence, forget_note prot
   assert.ok(!dream.content.includes("[verification]"));
   const inDream = await call("forget_note", { id: userId, reason: "CI now runs npm test" });
   assert.ok(!inDream.error, inDream.text);
-  assert.equal(user().notes.length, 25);
+  assert.equal(user().notes.length, 50);
   // the dream ends at the run's settle boundary: user notes are protected again
   await x.command("/profile note Another user note", ctx);
   const userId2 = user().notes.at(-1).id;
