@@ -18,7 +18,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { effectiveCommands, renderPromptSection } from "../profile/render.ts";
 import { emptyUserData } from "../profile/store.ts";
 import { releaseChangelog, sectionBody } from "../scripts/changelog.ts";
@@ -32,8 +32,8 @@ import { collectFindings, formatFinding, mustFix } from "../verify/findings.ts";
 const version = fc.tuple(fc.nat({ max: 999 }), fc.nat({ max: 999 }), fc.nat({ max: 999 })).map(([a, b, c]) => `${a}.${b}.${c}`);
 const bump = fc.constantFrom("patch", "minor", "major");
 
-test("versions: compareVersions is a total order on X.Y.Z, numeric per component", () => {
-  fc.assert(
+test("versions: compareVersions is a total order on X.Y.Z, numeric per component", async () => {
+  await fc.assert(
     fc.property(version, version, version, (a, b, c) => {
       assert.equal(compareVersions(a, a), 0);
       assert.equal(Math.sign(compareVersions(a, b)), -Math.sign(compareVersions(b, a)));
@@ -43,7 +43,7 @@ test("versions: compareVersions is a total order on X.Y.Z, numeric per component
       assert.deepEqual(parseVersion(a).join("."), a);
     }),
   );
-  fc.assert(
+  await fc.assert(
     fc.property(version, (v) => {
       assert.throws(() => parseVersion(`v${v}`));
       assert.throws(() => parseVersion(v.slice(0, v.lastIndexOf("."))));
@@ -51,15 +51,15 @@ test("versions: compareVersions is a total order on X.Y.Z, numeric per component
   );
 });
 
-test("versions: every bump is strictly newer, and major > minor > patch", () => {
-  fc.assert(
+test("versions: every bump is strictly newer, and major > minor > patch", async () => {
+  await fc.assert(
     fc.property(version, bump, (current, spec) => {
       const next = nextVersion(current, spec);
       assert.ok(compareVersions(next, current) > 0, `${spec} of ${current} gave ${next}`);
       assert.equal(parseVersion(next).join("."), next);
     }),
   );
-  fc.assert(
+  await fc.assert(
     fc.property(version, (current) => {
       const [patch, minor, major] = [nextVersion(current, "patch"), nextVersion(current, "minor"), nextVersion(current, "major")];
       assert.ok(compareVersions(major, minor) > 0 && compareVersions(minor, patch) > 0);
@@ -67,8 +67,8 @@ test("versions: every bump is strictly newer, and major > minor > patch", () => 
   );
 });
 
-test("versions: planRelease never plans a \"new\" release at or below the current version", () => {
-  fc.assert(
+test("versions: planRelease never plans a \"new\" release at or below the current version", async () => {
+  await fc.assert(
     fc.property(version, fc.oneof(bump, version), fc.func(fc.boolean()), (current, spec, tagged) => {
       let plan: ReturnType<typeof planRelease>;
       try {
@@ -102,8 +102,8 @@ const changelog = fc
     text: `# Changelog\n\n## Unreleased\n\n${unreleased}\n${prior.map(([v, d, b]) => `\n## ${v} — ${d}\n\n${b}\n`).join("")}`,
   }));
 
-test("changelog: a release moves exactly the Unreleased notes under the version, touches nothing else, and cannot be repeated", () => {
-  fc.assert(
+test("changelog: a release moves exactly the Unreleased notes under the version, touches nothing else, and cannot be repeated", async () => {
+  await fc.assert(
     fc.property(changelog, version, date, (doc, v, d) => {
       fc.pre(!doc.prior.some(([pv]) => pv === v));
       const unreleased = sectionBody(doc.text, "Unreleased");
@@ -144,8 +144,8 @@ const code = (d: Diag) => (d.style === "tsc" ? `TS${d.code}` : `E${d.code}`);
 const noise = fc.constantFrom("Compiling project", "> tsc --noEmit", "Duration 1.2s", "", "ok 1 - passes", "PASS src/a.test.ts", "npm notice", "Done in 3s.", "Found 0 issues.");
 const sorted = (set: DiagSet) => [...set.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 
-test("baseline: a diagnostic key ignores where and how long, but keeps the error code", () => {
-  fc.assert(
+test("baseline: a diagnostic key ignores where and how long, but keeps the error code", async () => {
+  await fc.assert(
     fc.property(diag, fc.nat({ max: 9999 }), fc.nat({ max: 200 }), fc.nat({ max: 99999 }), fc.nat({ max: 99999 }), (d, line2, col2, ms1, ms2) => {
       const key = normalizeDiag(render(d));
       assert.equal(normalizeDiag(render(d, line2, col2)), key);
@@ -153,7 +153,7 @@ test("baseline: a diagnostic key ignores where and how long, but keeps the error
       assert.ok(key.includes(code(d)));
     }),
   );
-  fc.assert(
+  await fc.assert(
     fc.property(diag, fc.integer({ min: 1000, max: 9999 }), (d, other) => {
       fc.pre(other !== d.code);
       assert.notEqual(normalizeDiag(render(d)), normalizeDiag(render({ ...d, code: other })));
@@ -161,8 +161,8 @@ test("baseline: a diagnostic key ignores where and how long, but keeps the error
   );
 });
 
-test("baseline: the project directory is stripped, so absolute and relative paths give the same key on every OS", () => {
-  fc.assert(
+test("baseline: the project directory is stripped, so absolute and relative paths give the same key on every OS", async () => {
+  await fc.assert(
     fc.property(ident, diag, (dir, d) => {
       const cwd = join(tmpdir(), `pp-${dir}`);
       const rel = join("src", `${dir}.ts`);
@@ -171,14 +171,14 @@ test("baseline: the project directory is stripped, so absolute and relative path
   );
 });
 
-test("baseline: splitByBaseline is the multiset difference — every diagnostic line is either pre-existing or new, never both or neither", () => {
+test("baseline: splitByBaseline is the multiset difference — every diagnostic line is either pre-existing or new, never both or neither", async () => {
   // Both runs draw (with repeats) from one small pool of diagnostics, so a message can appear
   // more often, less often or equally often after the task; the later run has moved line numbers.
   const runs = fc.array(diag, { minLength: 1, maxLength: 6 }).chain((pool) => {
     const picks = fc.array(fc.nat({ max: pool.length - 1 }), { maxLength: 12 });
     return fc.tuple(fc.constant(pool), picks, picks);
   });
-  fc.assert(
+  await fc.assert(
     fc.property(runs, fc.array(noise, { maxLength: 5 }), ([pool, first, second], extra) => {
       const a = analyzeDiagnostics([...first.map((i) => render(pool[i]!)), ...extra].join("\n"));
       const b = analyzeDiagnostics([...extra, ...second.map((i, n) => render(pool[i]!, pool[i]!.line + n + 1, pool[i]!.col))].join("\n"));
@@ -211,8 +211,8 @@ test("baseline: splitByBaseline is the multiset difference — every diagnostic 
   );
 });
 
-test("baseline: output order, CRLF line endings and trailing whitespace never create a new failure", () => {
-  fc.assert(
+test("baseline: output order, CRLF line endings and trailing whitespace never create a new failure", async () => {
+  await fc.assert(
     fc.property(
       fc.array(fc.oneof(diag.map((d) => render(d)), noise), { minLength: 1, maxLength: 20 }).chain((ls) => fc.tuple(fc.constant(ls), fc.shuffledSubarray(ls, { minLength: ls.length }))),
       ([lines, shuffled]) => {
@@ -229,8 +229,8 @@ test("baseline: output order, CRLF line endings and trailing whitespace never cr
   );
 });
 
-test("baseline: output without recognisable diagnostics is one fingerprint — the same output again is never new", () => {
-  fc.assert(
+test("baseline: output without recognisable diagnostics is one fingerprint — the same output again is never new", async () => {
+  await fc.assert(
     fc.property(fc.array(noise, { minLength: 1, maxLength: 15 }), (lines) => {
       const text = lines.join("\n");
       const a = analyzeDiagnostics(text);
@@ -253,8 +253,8 @@ const relPath = fc.array(fc.stringMatching(/^[a-z][a-z0-9]{0,6}$/), { minLength:
 const snapshot = fc.dictionary(relPath, fc.tuple(fc.constantFrom(" M", "??", "A ", "D "), stamp).map(([st, s]) => `${st}|${s}`), { maxKeys: 6 }).map((d) => new Map(Object.entries(d)));
 const fingerprintInput: fc.Arbitrary<FingerprintInput> = fc.record({ head: hex, snapshot, manifests: fc.dictionary(relPath, stamp, { maxKeys: 4 }), dirs: fc.constant(["/p"]) });
 
-test("baseline cache: the fingerprint is a function of its inputs, and any change to HEAD, a dirty file's content or a manifest changes it", () => {
-  fc.assert(
+test("baseline cache: the fingerprint is a function of its inputs, and any change to HEAD, a dirty file's content or a manifest changes it", async () => {
+  await fc.assert(
     fc.property(fingerprintInput, hex, stamp, (input, otherHead, otherStamp) => {
       const fp = treeFingerprint(input)!;
       assert.ok(fp, "known tree state → a fingerprint");
@@ -299,12 +299,12 @@ const secret = fc.oneof(
   chars(MIX, 34).map((b) => `hf_${b}`),
 );
 
-test("findings: a secret written by the agent is always reported, must be fixed, and its value is never echoed", () => {
+test("findings: a secret written by the agent is always reported, must be fixed, and its value is never echoed", async () => {
   const root = mkdtempSync(join(tmpdir(), "pp-prop-"));
   mkdirSync(join(root, "src"));
   const file = join(root, "src", "config.ts");
   try {
-    fc.assert(
+    await fc.assert(
       fc.property(secret, fc.constantFrom("const key = ", "export const TOKEN=", "  apiKey: ", "process.env.KEY ??= "), (token, prefix) => {
         writeFileSync(file, `${prefix}"${token}";\n`);
         const findings = collectFindings({ root, files: [file], before: () => null });
@@ -370,8 +370,8 @@ const detected: fc.Arbitrary<DetectedProfile> = fc.record({
 const stored = (d: DetectedProfile, updatedAt = ""): StoredProfile => ({ detected: d, user: emptyUserData(), updatedAt });
 const section = (s: StoredProfile, loaded: string[] = []) => renderPromptSection(s, DEFAULT_CONFIG, { verifyEnabled: true, piLoadedContextFiles: loaded });
 
-test("render: the prompt section does not depend on volatile fields (timestamps, fingerprints, detector version)", () => {
-  fc.assert(
+test("render: the prompt section does not depend on volatile fields (timestamps, fingerprints, detector version)", async () => {
+  await fc.assert(
     fc.property(detected, fc.string({ maxLength: 30 }), fc.string({ maxLength: 30 }), fc.dictionary(token, token, { maxKeys: 4 }), fc.nat({ max: 99 }), (d, t1, t2, fp, ver) => {
       const a = section(stored(d, t1));
       const b = section(stored({ ...d, fingerprint: fp, version: ver }, t2));
@@ -381,8 +381,8 @@ test("render: the prompt section does not depend on volatile fields (timestamps,
   );
 });
 
-test("render: π's loaded-file list marks files as (loaded) the same way whatever its order or path separators, and never inlines them", () => {
-  fc.assert(
+test("render: π's loaded-file list marks files as (loaded) the same way whatever its order or path separators, and never inlines them", async () => {
+  await fc.assert(
     fc.property(detected, fc.constantFrom("/home/u/work/repo", "C:\\work\\repo", "/tmp/x"), fc.nat({ max: 1000 }), (d, prefix, seed) => {
       const paths = d.instructionFiles.map((f) => f.path);
       const posix = paths.map((p) => `${prefix.replace(/\\/g, "/")}/${p}`);
@@ -400,9 +400,9 @@ test("render: π's loaded-file list marks files as (loaded) the same way whateve
   );
 });
 
-test("render: user overrides replace or remove detected commands, and the section shows the override", () => {
-  fc.assert(
-    fc.property(detected, fc.dictionary(commandKey, fc.option(token, { nil: null }), { maxKeys: 5 }), (d, overrides) => {
+test("render: user overrides replace or remove detected commands, and the section shows the override", async () => {
+  await fc.assert(
+    fc.property(detected, fc.dictionary<string, string | null>(commandKey, fc.option(token, { nil: null }), { maxKeys: 5 }), (d, overrides) => {
       const s: StoredProfile = { detected: d, user: { ...emptyUserData(), overrides }, updatedAt: "" };
       const eff = effectiveCommands(s);
       const out = section(s);

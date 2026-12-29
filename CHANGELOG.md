@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Tested with π 1.12.0. The tests now run on `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui` 1.12.0 (1.8.0 was tested on 1.9.1) and pass. The supported π versions do not change. The extension code did not change.
+
 ## 1.8.0 — 2026-12-16
 
 - **The agent can keep 50 notes per repository instead of 25.** In a large repository, the agent's notes filled all 25 places. `remember` then refused a new note 20 times in 14 sessions, and in 7 of those sessions the agent saved nothing after the refusal. The automatic dream starts at once near the limit, so it ran after almost every note change there (22 dreams since 1.6.0). The limit is now 50, and the dream starts at once from 40 agent notes (80% of the limit) instead of 20.
