@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.8.1 — 2026-12-30
+
 - Tested with π 1.12.0. The tests now run on `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui` 1.12.0 (1.8.0 was tested on 1.9.1) and pass. The supported π versions do not change. The extension code did not change.
 
 ## 1.8.0 — 2026-12-16
